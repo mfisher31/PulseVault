@@ -1,0 +1,15 @@
+FROM node:20-alpine
+
+RUN apk add --no-cache libc6-compat openssl
+
+WORKDIR /app
+
+# Install deps at build time so the layer is cached.
+# node_modules are preserved via an anonymous volume in docker-compose.dev.yml,
+# so editing source files does NOT require a rebuild.
+COPY package.json package-lock.json* ./
+RUN npm ci
+
+# Source code is bind-mounted at runtime (see docker-compose.dev.yml).
+# On startup: generate client, run any pending migrations, then start dev server.
+CMD ["sh", "-c", "npx prisma generate && npx prisma migrate deploy && npm run dev"]

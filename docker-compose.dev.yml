@@ -1,0 +1,77 @@
+# docker-compose.dev.yml  —  local development overrides
+#
+# To use: copy this file to docker-compose.override.yml (which is gitignored)
+# and Docker Compose will apply it automatically on `docker compose up -d`.
+#
+#   cp docker-compose.dev.yml docker-compose.override.yml
+#   docker compose up -d
+#
+# What this does:
+#   - Bind-mounts your local source directories so editing a file takes
+#     effect immediately (no rebuild needed).
+#   - Switches both services to watch/hot-reload dev modes.
+#   - Fixes service-name networking (redis → "redis", backend → "pulsevault").
+#   - Exposes the frontend dev server directly on port 3001 for debugging.
+#   - Runs a local Postgres instance so you don't need one installed on the host.
+#
+# node_modules are kept in anonymous volumes so the container's installed
+# packages are used, not your host's (avoids native module mismatches).
+#
+# Production: do NOT copy this file — `docker compose up -d` with no override
+# is the correct production invocation.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=pulsevault
+      - POSTGRES_PASSWORD=pulsevault
+      - POSTGRES_DB=pulsevault
+    ports:
+      - "5432:5432"                  # exposed so you can connect with a local DB client
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulsevault"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    ports:
+      - "6379:6379" # Exposed for local dev only
+
+  pulsevault:
+    build:
+      context: ./pulsevault
+      dockerfile: Dockerfile        # reuse existing image; CMD is overridden below
+    command: npm run dev             # fastify -w: restarts on any file change
+    ports:
+      - "3000:3000"                  # expose backend directly for local dev/scripts
+    volumes:
+      - ./pulsevault:/app            # bind-mount source — edits take effect instantly
+      - /app/node_modules            # anonymous vol keeps container's node_modules
+    environment:
+      - REDIS_HOST=redis             # override localhost → Docker service name
+      - NODE_ENV=development
+
+  pulsevault-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev     # dev image: installs deps, mounts source, npm run dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=development
+      - BACKEND_URL=http://pulsevault:3000   # docker service name, not localhost
+      - DATABASE_URL=postgresql://pulsevault:pulsevault@postgres:5432/pulsevault
+    volumes:
+      - ./frontend:/app              # bind-mount source — edits trigger Next.js HMR
+      - /app/node_modules            # anonymous vol keeps container's node_modules
+      - /app/.next                   # anonymous vol: Next.js manages its own build cache
+    ports:
+      - "3001:3000"                  # expose frontend dev server for direct access
+
+volumes:
+  postgres-data:
